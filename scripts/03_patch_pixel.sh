@@ -102,7 +102,7 @@ if $DRY_RUN; then
   exit 0
 fi
 
-for tool in fsck.erofs mkfs.erofs img2simg; do
+for tool in fsck.erofs mkfs.erofs dump.erofs img2simg fakeroot; do
   command -v "$tool" >/dev/null 2>&1 || die "${tool} not found in PATH"
 done
 
@@ -115,27 +115,33 @@ mkdir -p "$UNPACK_DIR" "$OUT_ABS"
 for part in "${PORT_PARTITIONS[@]}"; do
   src_img="${SRC_DIR}/${part}.img"
   work_tree="${UNPACK_DIR}/${part}"
+  fakeroot_state="${UNPACK_DIR}/${part}.fakeroot"
   raw_out="${UNPACK_DIR}/${part}.raw.img"
   sparse_out="${OUT_ABS}/${part}.img"
 
-  rm -rf "$work_tree" "$raw_out"
+  rm -rf "$work_tree" "$raw_out" "$fakeroot_state"
   mkdir -p "$work_tree"
 
-  log "Extracting EROFS: ${src_img} -> ${work_tree}"
-  fsck.erofs --extract="$work_tree" "$src_img"
+  # Preserve uid, gid, mode, capabilities, and security.selinux xattrs via fakeroot
+  log "Extracting EROFS (with fakeroot preserving uid:gid & xattrs): ${src_img} -> ${work_tree}"
+  fakeroot -s "$fakeroot_state" fsck.erofs --extract="$work_tree" --preserve --xattrs "$src_img"
 
-  # Strip Tensor/EdgeTPU blockers from system_ext & product
+  # Strip Tensor/EdgeTPU/Pixel-silicon blockers from system_ext & product
   if [[ "$part" == "system_ext" || "$part" == "product" ]]; then
     for pat in "${TENSOR_BLOCKER_PATTERNS[@]}"; do
-      # Expand glob safely inside work_tree
       shopt -s nullglob
       matches=( "${work_tree}"/${pat} )
       shopt -u nullglob
       for m in "${matches[@]}"; do
+        [[ -e "$m" || -L "$m" ]] || continue
         if [[ "$m" == *.rc ]]; then
           log "Disabling Tensor/EdgeTPU init rc: ${m#"${work_tree}"/}"
-          sed -i 's/^[[:space:]]*service /# DISABLED_NUWA service /' "$m"
-          mv "$m" "${m}.disabled"
+          if [[ -L "$m" ]]; then
+            rm -f "$m"
+          else
+            sed -i 's/^[[:space:]]*service /# DISABLED_NUWA service /' "$m"
+            mv "$m" "${m}.disabled"
+          fi
         else
           log "Removing Tensor/EdgeTPU blocker: ${m#"${work_tree}"/}"
           rm -rf "$m"
@@ -164,15 +170,56 @@ for part in "${PORT_PARTITIONS[@]}"; do
         dest="${work_tree}/overlay/$(basename "$apk")"
         log "Injecting overlay: $(basename "$apk") -> product/overlay/"
         cp -f "$apk" "$dest"
-        chmod 0644 "$dest"
+        fakeroot -i "$fakeroot_state" -s "$fakeroot_state" bash -c "
+          chown 0:0 '$dest'
+          chmod 0644 '$dest'
+          setfattr -n security.selinux -v 'u:object_r:system_file:s0' '$dest' 2>/dev/null || true
+        "
       done
     else
       log "No overlay APKs found in ${OVERLAYS_DIR}; skipping injection hook."
     fi
   fi
 
-  log "Repacking EROFS: ${work_tree} -> ${raw_out}"
-  mkfs.erofs -z "${EROFS_COMPRESSION}" --mount-point="/${part}" "$raw_out" "$work_tree"
+  # Apply Android uid:gid + security.selinux xattrs and repack inside a single fakeroot session
+  RELABEL_SCRIPT="${SCRIPT_DIR}/relabel_tree.py"
+  FC_FILES=()
+  if [[ "$part" == "system" ]]; then
+    MOUNT_PREFIX=""
+    DEFAULT_CTX="u:object_r:system_file:s0"
+    [[ -f "${work_tree}/system/etc/selinux/plat_file_contexts" ]] && FC_FILES+=("${work_tree}/system/etc/selinux/plat_file_contexts")
+  elif [[ "$part" == "system_ext" ]]; then
+    MOUNT_PREFIX="/system_ext"
+    DEFAULT_CTX="u:object_r:system_file:s0"
+    [[ -f "${UNPACK_DIR}/system/system/etc/selinux/plat_file_contexts" ]] && FC_FILES+=("${UNPACK_DIR}/system/system/etc/selinux/plat_file_contexts")
+    [[ -f "${work_tree}/etc/selinux/system_ext_file_contexts" ]] && FC_FILES+=("${work_tree}/etc/selinux/system_ext_file_contexts")
+  else
+    MOUNT_PREFIX="/product"
+    DEFAULT_CTX="u:object_r:system_file:s0"
+    [[ -f "${UNPACK_DIR}/system/system/etc/selinux/plat_file_contexts" ]] && FC_FILES+=("${UNPACK_DIR}/system/system/etc/selinux/plat_file_contexts")
+    [[ -f "${work_tree}/etc/selinux/product_file_contexts" ]] && FC_FILES+=("${work_tree}/etc/selinux/product_file_contexts")
+  fi
+
+  log "Relabeling & repacking EROFS (fakeroot + file_contexts): ${work_tree} -> ${raw_out}"
+  fakeroot -i "$fakeroot_state" bash -c '
+    set -euo pipefail
+    python3 "$1" "$2" "$3" "$4" "${@:6}"
+    mkfs.erofs -z "$5" --mount-point="/'"$part"'" "'"$raw_out"'" "$2"
+  ' _ "$RELABEL_SCRIPT" "$work_tree" "$MOUNT_PREFIX" "$DEFAULT_CTX" "$EROFS_COMPRESSION" "${FC_FILES[@]}"
+
+  # Mandatory metadata sanity check on system/bin/init
+  if [[ "$part" == "system" ]]; then
+    init_meta="$(dump.erofs --path=/system/bin/init "$raw_out" 2>&1 || true)"
+    log "Post-repack /system/bin/init metadata:"
+    printf '%s\n' "$init_meta" | sed 's/^/  /'
+    if ! grep -qE "Uid:[[:space:]]*0[[:space:]]+Gid:[[:space:]]*2000" <<<"$init_meta"; then
+      die "SAFETY ABORT: /system/bin/init lost 0:2000 ownership after repack!"
+    fi
+    if grep -qE "Xattr size:[[:space:]]*0([[:space:]]|$)" <<<"$init_meta"; then
+      die "SAFETY ABORT: /system/bin/init lost security.selinux xattr (Xattr size: 0)!"
+    fi
+    log "VERIFIED: /system/bin/init retains Uid: 0, Gid: 2000, and non-zero SELinux xattr."
+  fi
 
   if [[ -f "$sparse_out" && "${OVERWRITE_OUT}" != "true" ]]; then
     die "Output already exists and OVERWRITE_OUT!=true: ${sparse_out}"
@@ -180,7 +227,7 @@ for part in "${PORT_PARTITIONS[@]}"; do
 
   log "Converting to sparse image: ${raw_out} -> ${sparse_out}"
   img2simg "$raw_out" "$sparse_out"
-  rm -f "$raw_out"
+  rm -f "$raw_out" "$fakeroot_state"
 
   log "OK: ${sparse_out} ($(stat -c%s "$sparse_out") bytes)"
 done
