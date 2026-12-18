@@ -1,0 +1,40 @@
+# Working directories (large images, OTA zips, unpacked trees, logs)
+work/*
+!work/.gitkeep
+out/*
+!out/.gitkeep
+logs/*
+!logs/.gitkeep
+
+# Binary & archive artifacts
+*.img
+*.bin
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.xz
+*.zst
+*.7z
+
+# APKs (allow intentional lightweight RRO overlay APKs under overlays/)
+*.apk
+!overlays/**/*.apk
+
+# Secrets & local environment files
+.env
+.env.*
+*token*
+*.pem
+*.key
+id_rsa*
+id_ed25519*
+
+# Editor / OS noise
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+__pycache__/
+*.pyc

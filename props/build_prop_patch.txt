@@ -1,0 +1,27 @@
+# nuwa (Xiaomi 13 Pro) <-> Pixel 11 Pro Beta (DP11.261109.014) build.prop patch list
+# Format: KEY=VALUE  (lines starting with # and blank lines are ignored)
+# Applied safely by scripts/03_patch_pixel.sh:
+#   - Updates KEY in place if already present in the target build.prop
+#   - Appends KEY=VALUE if absent
+#
+# Target: system/system/build.prop (or system/build.prop depending on SAR layout)
+
+# Vendor / product identity alignment for Xiaomi 13 Pro (nuwa)
+ro.product.vendor.brand=Xiaomi
+ro.product.vendor.manufacturer=Xiaomi
+ro.product.vendor.device=nuwa
+ro.product.vendor.name=nuwa_global
+ro.product.vendor.model=2210132G
+
+# Safe VNDK / Treble compatibility flags (adjust to match HyperOS 3.0 vendor API level after inspecting vendor/build.prop)
+ro.vndk.version=33
+ro.product.first_api_level=33
+
+# Display & density baseline for nuwa (1440x3200, 6.73" AMOLED)
+ro.sf.lcd_density=560
+
+# Bring-up debugging (keep permissive ONLY during initial bring-up; revert to enforcing once sepolicy is clean)
+ro.boot.selinux=permissive
+ro.adb.secure=0
+ro.debuggable=1
+persist.sys.usb.config=mtp,adb
