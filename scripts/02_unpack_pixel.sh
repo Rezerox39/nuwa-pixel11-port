@@ -48,6 +48,9 @@ if $DRY_RUN; then
   exit 0
 fi
 
+# Allow local user binary path without modifying system PATH
+export PATH="${HOME}/.local/bin:${PATH}"
+
 command -v payload-dumper-go >/dev/null 2>&1 || die "payload-dumper-go not found. Install it first."
 [[ -f "$OTA_PATH" ]] || die "Pixel OTA zip not found at ${OTA_PATH}"
 
