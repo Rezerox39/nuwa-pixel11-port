@@ -64,13 +64,15 @@ if [[ -f "$FSTAB" ]]; then
   log "Stripped avb/avb_keys from first_stage_ramdisk/fstab.qcom"
 fi
 
-# 5. Add debug props + /drm_log + /init -> /init.real
+# 5. Add debug + HWC/VNDK props + /drm_log + /init -> /init.real
 cat > "${WORK_RB}/merged_rd/prop.default" <<'EOF'
 ro.debuggable=1
 ro.adb.secure=0
 ro.secure=0
 persist.sys.usb.config=adb
 ro.boot.selinux=permissive
+ro.vndk.version=33
+ro.product.first_api_level=33
 EOF
 chmod 0644 "${WORK_RB}/merged_rd/prop.default"
 cp -f "${WORK_RB}/merged_rd/prop.default" "${WORK_RB}/merged_rd/adb_debug.prop"

@@ -29,6 +29,7 @@ typedef unsigned char u8;
 #define SYS_ioctl 29
 #define SYS_mkdirat 34
 #define SYS_mount 40
+#define SYS_faccessat 48
 #define SYS_openat 56
 #define SYS_close 57
 #define SYS_read 63
@@ -36,6 +37,7 @@ typedef unsigned char u8;
 #define SYS_fsync 82
 #define SYS_exit 93
 #define SYS_nanosleep 101
+#define SYS_munmap 215
 #define SYS_mmap 222
 
 /* Minimal DRM UAPI structs (exact Linux ABI) */
@@ -128,6 +130,7 @@ struct drm_mode_crtc {
 #define DRM_IOCTL_BASE 'd'
 #define DRM_IOWR(nr, type) _IOWR(DRM_IOCTL_BASE, nr, type)
 #define DRM_IOCTL_SET_MASTER        _IO(DRM_IOCTL_BASE, 0x1e)
+#define DRM_IOCTL_DROP_MASTER       _IO(DRM_IOCTL_BASE, 0x1f)
 #define DRM_IOCTL_MODE_GETRESOURCES DRM_IOWR(0xA0, struct drm_mode_card_res)
 #define DRM_IOCTL_MODE_GETENCODER   DRM_IOWR(0xA6, struct drm_mode_get_encoder)
 #define DRM_IOCTL_MODE_GETCONNECTOR DRM_IOWR(0xA7, struct drm_mode_get_connector)
@@ -234,6 +237,8 @@ static const u8 font5x7[95][5] = {
 };
 
 static u8 *g_fb = 0;
+static u64 g_fb_size = 0;
+static int g_drm_fd = -1;
 static u32 g_w = 1440, g_h = 3200, g_pitch = 0;
 static u32 g_cur_x = 16, g_cur_y = 64;
 
@@ -367,12 +372,28 @@ static int init_drm(void) {
     crtc.mode = mode;
     if (sys3(SYS_ioctl, fd, DRM_IOCTL_MODE_SETCRTC, (i64)&crtc) < 0) return -1;
 
+    g_drm_fd = fd;
     g_fb = (u8 *)map;
+    g_fb_size = cd.size;
     g_w = cd.width;
     g_h = cd.height;
     g_pitch = cd.pitch;
     fb_clear();
     return 0;
+}
+
+static void release_drm_master(void) {
+    if (g_drm_fd >= 0) {
+        fb_print("\n[drm_log] Handoff to SurfaceFlinger (DROP_MASTER)\n", 0x0000FF7F);
+        sys3(SYS_ioctl, g_drm_fd, DRM_IOCTL_DROP_MASTER, 0);
+        if (g_fb && g_fb_size) {
+            sys2(SYS_munmap, (i64)g_fb, (i64)g_fb_size);
+        }
+        sys1(SYS_close, g_drm_fd);
+        g_fb = 0;
+        g_fb_size = 0;
+        g_drm_fd = -1;
+    }
 }
 
 void c_entry(void) {
@@ -391,12 +412,26 @@ void c_entry(void) {
 
     if (init_drm() == 0) {
         fb_print("[nuwa-pixel11-ramboot] DRM console active (card0-DSI-1)\n", 0x0000FF7F);
-        fb_print("--------------------------------------------------------\n", 0x00888888);
+        fb_print("[nuwa-pixel11-ramboot] Will DROP_MASTER on SurfaceFlinger/zygote\n", 0x00888888);
     }
 
     i64 kfd = sys4(SYS_openat, AT_FDCWD, (i64)"/dev/kmsg", O_RDONLY | O_NONBLOCK, 0);
     char buf[2048];
     for (int ticks = 0; ticks < 6000; ticks++) {
+        /* Release DRM master as soon as SurfaceFlinger/zygote starts or after 15s (750 * 20ms) */
+        if (g_drm_fd >= 0) {
+            if (ticks >= 750 ||
+                sys4(SYS_faccessat, AT_FDCWD, (i64)"/dev/socket/zygote", 0, 0) == 0 ||
+                sys4(SYS_faccessat, AT_FDCWD, (i64)"/dev/socket/surfaceflinger", 0, 0) == 0) {
+                if (log_fd >= 0) {
+                    const char h[] = "[drm_log] Releasing DRM Master for SurfaceFlinger\n";
+                    sys3(SYS_write, log_fd, (i64)h, sizeof(h) - 1);
+                    sys1(SYS_fsync, log_fd);
+                }
+                release_drm_master();
+            }
+        }
+
         int any = 0;
         if (kfd >= 0) {
             for (;;) {
@@ -405,17 +440,19 @@ void c_entry(void) {
                 buf[r] = 0;
                 any = 1;
                 if (log_fd >= 0) sys3(SYS_write, log_fd, (i64)buf, r);
-                /* Render line after kmsg ';' header */
-                char *msg = buf;
-                for (i64 j = 0; j < r; j++) {
-                    if (buf[j] == ';') { msg = &buf[j + 1]; break; }
+                if (g_fb) {
+                    char *msg = buf;
+                    for (i64 j = 0; j < r; j++) {
+                        if (buf[j] == ';') { msg = &buf[j + 1]; break; }
+                    }
+                    fb_print(msg, 0x00E0E0E0);
                 }
-                fb_print(msg, 0x00E0E0E0);
             }
         }
         if (any && log_fd >= 0) sys1(SYS_fsync, log_fd);
         sleep_ms(20);
     }
+    release_drm_master();
     sys1(SYS_exit, 0);
 }
 
