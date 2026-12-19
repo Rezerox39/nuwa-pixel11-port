@@ -77,8 +77,9 @@ fi
 adb shell "ls -laR /data/gsi/ 2>&1 || true" > "${OUT_DIR}/gsi_ls.txt" 2>&1 || true
 adb shell "ls -la /dev/block/mapper/ 2>&1 || true" > "${OUT_DIR}/mapper_ls.txt" 2>&1 || true
 
-# 5. Recovery logs
+# 5. Recovery logs & pre-init Slot A /cache/slot_a_kmsg.txt
 adb shell "cat /tmp/recovery.log" > "${OUT_DIR}/recovery.log" 2>&1 || true
+adb shell "mount /cache 2>/dev/null || true; cat /cache/slot_a_kmsg.txt 2>/dev/null || true" > "${OUT_DIR}/slot_a_kmsg.txt" 2>&1 || true
 
 # 6. Consolidate best available ramoops/panic log into logs/dsu_ramoops.txt
 SUMMARY_FILE="${LOGS_ROOT}/dsu_ramoops.txt"
