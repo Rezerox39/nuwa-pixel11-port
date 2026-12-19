@@ -288,7 +288,7 @@ static void fb_print(const char *s, u32 color) {
 
 static int init_drm(void) {
     int fd = -1;
-    for (int i = 0; i < 300; i++) {
+    for (int i = 0; i < 1500; i++) { /* wait up to 30s for vendor_dlkm msm_drm.ko */
         fd = (int)sys4(SYS_openat, AT_FDCWD, (i64)"/dev/dri/card0", O_RDWR, 0);
         if (fd >= 0) break;
         sleep_ms(20);
@@ -412,24 +412,25 @@ void c_entry(void) {
 
     if (init_drm() == 0) {
         fb_print("[nuwa-pixel11-ramboot] DRM console active (card0-DSI-1)\n", 0x0000FF7F);
-        fb_print("[nuwa-pixel11-ramboot] Will DROP_MASTER on SurfaceFlinger/zygote\n", 0x00888888);
+        fb_print("[nuwa-pixel11-ramboot] Waiting for SurfaceFlinger...\n", 0x00888888);
+    } else if (log_fd >= 0) {
+        const char e[] = "[drm_log] init_drm() failed/timed out waiting for /dev/dri/card0\n";
+        sys3(SYS_write, log_fd, (i64)e, sizeof(e) - 1);
+        sys1(SYS_fsync, log_fd);
     }
 
     i64 kfd = sys4(SYS_openat, AT_FDCWD, (i64)"/dev/kmsg", O_RDONLY | O_NONBLOCK, 0);
     char buf[2048];
     for (int ticks = 0; ticks < 6000; ticks++) {
-        /* Release DRM master as soon as SurfaceFlinger/zygote starts or after 15s (750 * 20ms) */
-        if (g_drm_fd >= 0) {
-            if (ticks >= 750 ||
-                sys4(SYS_faccessat, AT_FDCWD, (i64)"/dev/socket/zygote", 0, 0) == 0 ||
-                sys4(SYS_faccessat, AT_FDCWD, (i64)"/dev/socket/surfaceflinger", 0, 0) == 0) {
-                if (log_fd >= 0) {
-                    const char h[] = "[drm_log] Releasing DRM Master for SurfaceFlinger\n";
-                    sys3(SYS_write, log_fd, (i64)h, sizeof(h) - 1);
-                    sys1(SYS_fsync, log_fd);
-                }
-                release_drm_master();
+        /* Release DRM master ONLY when SurfaceFlinger actually creates its socket */
+        if (g_drm_fd >= 0 &&
+            sys4(SYS_faccessat, AT_FDCWD, (i64)"/dev/socket/surfaceflinger", 0, 0) == 0) {
+            if (log_fd >= 0) {
+                const char h[] = "[drm_log] SurfaceFlinger detected -> DROP_MASTER\n";
+                sys3(SYS_write, log_fd, (i64)h, sizeof(h) - 1);
+                sys1(SYS_fsync, log_fd);
             }
+            release_drm_master();
         }
 
         int any = 0;
