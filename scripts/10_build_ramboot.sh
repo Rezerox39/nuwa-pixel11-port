@@ -14,7 +14,12 @@ fi
 log() { printf '[10_build_ramboot] %s\n' "$*"; }
 die() { printf '[10_build_ramboot] ERROR: %s\n' "$*" >&2; exit 1; }
 
-BASE_ABS="${REPO_ROOT}/${NUWA_BASE_DIR}"
+# Prefer matching Android 17 base pulled from Slot A (work/nuwa_a17_base) if present
+if [[ -d "${REPO_ROOT}/${WORK_DIR}/nuwa_a17_base" ]]; then
+  BASE_ABS="${REPO_ROOT}/${WORK_DIR}/nuwa_a17_base"
+else
+  BASE_ABS="${REPO_ROOT}/${NUWA_BASE_DIR}"
+fi
 OUT_ABS="${REPO_ROOT}/${OUT_DIR}"
 WORK_RB="${REPO_ROOT}/${WORK_DIR}/ramboot_build"
 OUT_IMG="${OUT_ABS}/pixel11-ramboot.img"
