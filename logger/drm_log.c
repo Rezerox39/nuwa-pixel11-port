@@ -422,11 +422,14 @@ void c_entry(void) {
     i64 kfd = sys4(SYS_openat, AT_FDCWD, (i64)"/dev/kmsg", O_RDONLY | O_NONBLOCK, 0);
     char buf[2048];
     for (int ticks = 0; ticks < 6000; ticks++) {
-        /* Release DRM master ONLY when SurfaceFlinger actually creates its socket */
-        if (g_drm_fd >= 0 &&
-            sys4(SYS_faccessat, AT_FDCWD, (i64)"/dev/socket/surfaceflinger", 0, 0) == 0) {
+        /* Release DRM master when userspace (lmkd/adbd/zygote) starts or after 20s */
+        if (g_drm_fd >= 0 && (
+            ticks >= 1000 ||
+            sys4(SYS_faccessat, AT_FDCWD, (i64)"/dev/socket/lmkd", 0, 0) == 0 ||
+            sys4(SYS_faccessat, AT_FDCWD, (i64)"/dev/socket/adbd", 0, 0) == 0 ||
+            sys4(SYS_faccessat, AT_FDCWD, (i64)"/dev/socket/zygote", 0, 0) == 0)) {
             if (log_fd >= 0) {
-                const char h[] = "[drm_log] SurfaceFlinger detected -> DROP_MASTER\n";
+                const char h[] = "[drm_log] Userspace started -> DROP_MASTER\n";
                 sys3(SYS_write, log_fd, (i64)h, sizeof(h) - 1);
                 sys1(SYS_fsync, log_fd);
             }
