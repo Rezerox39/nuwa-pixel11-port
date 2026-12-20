@@ -397,18 +397,19 @@ static void release_drm_master(void) {
 }
 
 void c_entry(void) {
-    /* Mount /cache_log if available */
-    sys3(SYS_mkdirat, AT_FDCWD, (i64)"/cache_log", 0755);
-    int cache_ok = 0;
-    for (int i = 0; i < 200; i++) {
-        if (sys5(SYS_mount, (i64)"/dev/block/by-name/cache", (i64)"/cache_log", (i64)"ext4", 0, 0) == 0 ||
-            sys5(SYS_mount, (i64)"/dev/block/bootdevice/by-name/cache", (i64)"/cache_log", (i64)"ext4", 0, 0) == 0) {
-            cache_ok = 1;
+    /* Mount /metadata (/dev/block/by-name/metadata -> sda17, f2fs, unencrypted) */
+    sys3(SYS_mkdirat, AT_FDCWD, (i64)"/meta_log", 0755);
+    int meta_ok = 0;
+    for (int i = 0; i < 300; i++) {
+        if (sys5(SYS_mount, (i64)"/dev/block/by-name/metadata", (i64)"/meta_log", (i64)"f2fs", 0, 0) == 0 ||
+            sys5(SYS_mount, (i64)"/dev/block/bootdevice/by-name/metadata", (i64)"/meta_log", (i64)"f2fs", 0, 0) == 0 ||
+            sys5(SYS_mount, (i64)"/dev/block/sda17", (i64)"/meta_log", (i64)"f2fs", 0, 0) == 0) {
+            meta_ok = 1;
             break;
         }
         sleep_ms(20);
     }
-    i64 log_fd = cache_ok ? sys4(SYS_openat, AT_FDCWD, (i64)"/cache_log/ramboot.log", O_WRONLY | O_CREAT | O_TRUNC, 0644) : -1;
+    i64 log_fd = meta_ok ? sys4(SYS_openat, AT_FDCWD, (i64)"/meta_log/ramboot.log", O_WRONLY | O_CREAT | O_TRUNC, 0644) : -1;
 
     if (init_drm() == 0) {
         fb_print("[nuwa-pixel11-ramboot] DRM console active (card0-DSI-1)\n", 0x0000FF7F);
