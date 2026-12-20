@@ -79,11 +79,7 @@ chmod 0644 "${IB_RD}/prop.default"
 cp -f "${IB_RD}/prop.default" "${IB_RD}/adb_debug.prop"
 
 [[ -e "${IB_RD}/init" ]] || die "Expected /init inside init_boot ramdisk"
-mv -f "${IB_RD}/init" "${IB_RD}/init.real"
-clang --target=aarch64-linux-gnu -nostdlib -static -fuse-ld=lld -O2 -fno-stack-protector \
-  "${SCRIPT_DIR}/init_kmsg_logger.c" -o "${IB_RD}/init"
-chmod 0755 "${IB_RD}/init" "${IB_RD}/init.real"
-log "Embedded static arm64 pre-init kmsg logger (/init -> /init.real, writes /metadata/slot_b_kmsg.txt)"
+log "Keeping stock A17 /init intact (no wrapper that could race /metadata mount)"
 
 log "Repacking init_boot ramdisk (cpio newc + lz4 -l -9)..."
 (cd "$IB_RD" && find . | LC_ALL=C sort | cpio -o -H newc --quiet | lz4 -l -9 -c > "${IB_DIR}/ramdisk")
