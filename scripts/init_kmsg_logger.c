@@ -93,13 +93,14 @@ static void sleep_ms(i64 ms) {
 
 static void run_logger(void) {
     sys0(SYS_setsid);
-    sys3(SYS_mkdirat, AT_FDCWD, (i64)"/cache_log", 0755);
+    sys3(SYS_mkdirat, AT_FDCWD, (i64)"/meta_log", 0755);
 
-    /* Wait up to 15s for first_stage_init to populate /dev/block/by-name/cache */
+    /* Wait up to 15s for first_stage_init to populate /dev/block/by-name/metadata (sda17, f2fs) */
     int mounted = 0;
     for (int i = 0; i < 750; i++) {
-        if (sys5(SYS_mount, (i64)"/dev/block/by-name/cache", (i64)"/cache_log", (i64)"ext4", 0, 0) == 0 ||
-            sys5(SYS_mount, (i64)"/dev/block/bootdevice/by-name/cache", (i64)"/cache_log", (i64)"ext4", 0, 0) == 0) {
+        if (sys5(SYS_mount, (i64)"/dev/block/by-name/metadata", (i64)"/meta_log", (i64)"f2fs", 0, 0) == 0 ||
+            sys5(SYS_mount, (i64)"/dev/block/bootdevice/by-name/metadata", (i64)"/meta_log", (i64)"f2fs", 0, 0) == 0 ||
+            sys5(SYS_mount, (i64)"/dev/block/sda17", (i64)"/meta_log", (i64)"f2fs", 0, 0) == 0) {
             mounted = 1;
             break;
         }
@@ -109,7 +110,7 @@ static void run_logger(void) {
         sys1(SYS_exit, 0);
     }
 
-    i64 out_fd = sys4(SYS_openat, AT_FDCWD, (i64)"/cache_log/slot_a_kmsg.txt", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    i64 out_fd = sys4(SYS_openat, AT_FDCWD, (i64)"/meta_log/slot_b_kmsg.txt", O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (out_fd < 0) {
         sys1(SYS_exit, 0);
     }
